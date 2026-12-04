@@ -101,6 +101,29 @@ PCAP → parse (Scapy) → asset inventory + comm graph → classify (evidence s
 - **Device fingerprinting:** EtherNet/IP *List Identity* and Modbus *Read Device ID* recover model/firmware and upgrade CVEs from *potential* to *confirmed*.
 
 ---
+## ✅ Validation & Accuracy
+
+Tested passively on real public ICS captures (full results in VALIDATION.md):
+
+| Test | Result |
+|------|--------|
+| Real plant capture (55,800 packets) | 29 PLCs classified, **0 mis-classified** |
+| False positives on benign traffic | **0 high-severity** out of 25 legitimate writes |
+| S7 attack capture (67k packets) | Detected **program download + PLC stop + control** → ATT&CK T0843/T0858/T0816 |
+| EtherNet/IP attack capture | Detected **CIP reset** → ATT&CK T0858/T0816 |
+
+A naive "any write to a PLC is bad" rule would have raised 25 false alarms on the
+benign plant; HAMMOUR raised 0, because it judges each command by its source role.
+
+### Security score
+
+Three pillars, each 0-100, combined as **Threat 40% + Exposure 30% + Vulnerability 30%**.
+The Vulnerability pillar is grounded in each finding's **CVSS** severity and **CISA KEV**
+status, with unconfirmed (potential) findings counted at half weight. The score and its
+breakdown are shown in the dashboard and the compliance report.
+---
+
+
 
 ## 📂 Project structure
 

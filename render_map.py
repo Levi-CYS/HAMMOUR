@@ -377,6 +377,10 @@ nav span{cursor:pointer}
 .posture .score .big{font-family:var(--font-d);font-size:40px;font-weight:700;line-height:1}
 .posture .score .den{font-family:var(--font-d);font-size:15px;color:var(--muted)}
 .posture .lbl{font-family:var(--font-d);font-size:12px;letter-spacing:.1em;text-transform:uppercase;padding:5px 12px;border-radius:7px;font-weight:600}
+.posture .pillars{display:flex;gap:16px;padding-left:20px;margin-left:2px;border-left:1px solid var(--line)}
+.posture .pil{text-align:center}
+.posture .pil .pv{font-family:var(--font-d);font-size:20px;font-weight:700;line-height:1}
+.posture .pil .pl{font-size:10px;color:var(--muted);margin-top:4px;letter-spacing:.05em;text-transform:uppercase}
 .posture .pstats{display:flex;gap:26px;margin-left:auto;flex-wrap:wrap}
 .posture .ps{text-align:center}
 .posture .ps .pn{font-family:var(--font-d);font-size:22px;font-weight:600}
@@ -540,26 +544,57 @@ function showView(v,el){
   if(el)el.classList.add('on');
 }
 
-/* ---- security posture (combines Map + Hunt + Vuln) ---- */
+/* ---- security posture: three pillars (Exposure / Threat / Vulnerability) ----
+   Each pillar is scored 0-100 and bounded, so the score never underflows. Penalties
+   are multiplicative (diminishing), so a severe issue dominates instead of a crude
+   linear subtraction. The Vulnerability pillar is grounded in each finding's REAL
+   CVSS and KEV status rather than flat weights, and an unconfirmed ("potential")
+   finding counts at half weight. Overall weights Threat highest, because an active
+   command is the most urgent risk in OT.
+     Overall = Threat x 0.40 + Exposure x 0.30 + Vulnerability x 0.30            */
+function clamp100(x){return Math.max(0,Math.min(100,Math.round(x)));}
 function computePosture(){
-  let score=100;
-  score-=(MODEL.meta.violations||0)*12;
-  score-=(HUNT.meta.high||0)*10 + (HUNT.meta.medium||0)*3;
-  score-=(VULN.meta.critical||0)*10 + (VULN.meta.high||0)*4;
-  score=Math.max(5,Math.min(100,Math.round(score)));
+  // Exposure — each segmentation violation is a direct path into control
+  const viol=MODEL.meta.violations||0;
+  const exposure=clamp100(100*Math.pow(0.75,viol));
+  // Threat — Hunt alerts weighted by severity (high dominates)
+  const hH=HUNT.meta.high||0, hM=HUNT.meta.medium||0, hL=HUNT.meta.low||0;
+  // low alerts are informational (e.g. authorized SCADA writes) — barely move the score
+  const threat=clamp100(100*Math.pow(0.70,hH)*Math.pow(0.90,hM)*Math.pow(0.995,hL));
+  // Vulnerability — CVSS severity bands (NVD) + KEV + confidence, diminishing per band
+  let nc=0,nh=0,nm=0,nl=0,anyKev=false;
+  (VULN.assets||[]).forEach(a=>(a.findings||[]).forEach(f=>{
+    const w=(f.confidence==='confirmed')?1:0.5;         // potential findings count half
+    if(f.kev)anyKev=true;
+    if(f.severity==='critical')nc+=w;
+    else if(f.severity==='high')nh+=w;
+    else if(f.severity==='medium')nm+=w;
+    else nl+=w;
+  }));
+  let vf=Math.pow(0.55,nc)*Math.pow(0.72,nh)*Math.pow(0.88,nm)*Math.pow(0.97,nl);
+  if(anyKev)vf*=0.7;                                    // known-exploited (CISA KEV) amplifies
+  const vuln=clamp100(100*vf);
+  // Overall — weighted blend
+  const score=clamp100(threat*0.40+exposure*0.30+vuln*0.30);
   let band,col;
   if(score>=80){band='Good';col='#04DE6F';}
   else if(score>=60){band='Fair';col='#F2A93B';}
   else if(score>=35){band='At risk';col='#FF5368';}
   else {band='Critical';col='#C026D3';}
-  return {score,band,col};
+  return {score,band,col,exposure,threat,vuln};
 }
+function pillarCol(v){return v>=80?'#04DE6F':v>=60?'#F2A93B':v>=35?'#FF5368':'#C026D3';}
 function renderPosture(){
   const p=computePosture();
   const threats=(HUNT.meta.high||0)+(HUNT.meta.medium||0);
   document.getElementById('posture').innerHTML=`
     <div class="score"><span class="big" style="color:${p.col}">${p.score}</span><span class="den">/ 100</span></div>
     <span class="lbl" style="background:${p.col}22;color:${p.col}">${p.band}</span>
+    <div class="pillars" title="Overall = Threat x0.40 + Exposure x0.30 + Vulnerability x0.30">
+      <div class="pil"><div class="pv" style="color:${pillarCol(p.exposure)}">${p.exposure}</div><div class="pl">Exposure</div></div>
+      <div class="pil"><div class="pv" style="color:${pillarCol(p.threat)}">${p.threat}</div><div class="pl">Threat</div></div>
+      <div class="pil"><div class="pv" style="color:${pillarCol(p.vuln)}">${p.vuln}</div><div class="pl">Vulnerability</div></div>
+    </div>
     <div class="pstats">
       <div class="ps"><div class="pn">${MODEL.meta.hosts}</div><div class="pl">assets</div></div>
       <div class="ps"><div class="pn" style="color:${MODEL.meta.violations?'#FF5368':'var(--ink)'}">${MODEL.meta.violations}</div><div class="pl">segmentation</div></div>
@@ -591,6 +626,15 @@ function openReport(){
       <div class="rb"><div class="n">${MODEL.meta.violations}</div><div class="l">Segmentation violations</div></div>
       <div class="rb"><div class="n">${HUNT.meta.high}</div><div class="l">High threats</div></div>
       <div class="rb"><div class="n">${(VULN.meta.critical||0)+(VULN.meta.high||0)}</div><div class="l">Critical+High vulns</div></div>
+    </div>
+    <div class="rbasis" style="font-size:12px;color:#444;background:#f6f8f7;border:1px solid #e3e8e6;border-radius:8px;padding:10px 14px;line-height:1.7;margin:4px 0 6px">
+      <b>How the score is calculated.</b> Three pillars, each 0-100, combined as
+      <b>Threat&nbsp;40% + Exposure&nbsp;30% + Vulnerability&nbsp;30%</b> &nbsp;—&nbsp;
+      Exposure <b style="color:#111">${p.exposure}</b> ·
+      Threat <b style="color:#111">${p.threat}</b> ·
+      Vulnerability <b style="color:#111">${p.vuln}</b>.
+      Exposure falls with each segmentation violation; Threat with Hunt alerts weighted by severity;
+      Vulnerability from each finding's CVSS and KEV status, with unconfirmed (potential) findings at half weight.
     </div>
     <h2>High-severity threats (Hunt)</h2>
     ${hv.length?`<table><tr><th>Command</th><th>Source → Target</th><th>ATT&CK</th><th>NCA OTCC</th></tr>

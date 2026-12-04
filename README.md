@@ -99,31 +99,28 @@ PCAP → parse (Scapy) → asset inventory + comm graph → classify (evidence s
 
 - **Hunt baseline (two layers):** a *role* layer (a control command from a non-supervisory source is unauthorised) and a *behavioural* layer (first 20% of the capture is a learning window; a known device doing something new is flagged).
 - **Device fingerprinting:** EtherNet/IP *List Identity* and Modbus *Read Device ID* recover model/firmware and upgrade CVEs from *potential* to *confirmed*.
+- **Security score (3 pillars):** `Overall = Threat 40% + Exposure 30% + Vulnerability 30%`, each pillar 0-100. The Vulnerability pillar is grounded in each finding's **CVSS** severity and **CISA KEV** status, with unconfirmed (*potential*) findings at half weight. The score and its breakdown show in the dashboard and the report.
 
 ---
-## ✅ Validation & Accuracy
 
-Tested passively on real public ICS captures (full results in VALIDATION.md):
+## ✅ Validation & accuracy
+
+<div align="center">
+<img src="docs/validation_results.png" width="92%">
+</div>
+
+Tested passively on real public ICS captures (full results in **[VALIDATION.md](VALIDATION.md)**):
 
 | Test | Result |
 |------|--------|
 | Real plant capture (55,800 packets) | 29 PLCs classified, **0 mis-classified** |
 | False positives on benign traffic | **0 high-severity** out of 25 legitimate writes |
-| S7 attack capture (67k packets) | Detected **program download + PLC stop + control** → ATT&CK T0843/T0858/T0816 |
-| EtherNet/IP attack capture | Detected **CIP reset** → ATT&CK T0858/T0816 |
+| S7 attack capture (67k packets) | detected **program download + PLC stop + control** → ATT&CK T0843 / T0858 / T0816 |
+| EtherNet/IP attack capture | detected **CIP reset** → ATT&CK T0858 / T0816 |
 
-A naive "any write to a PLC is bad" rule would have raised 25 false alarms on the
-benign plant; HAMMOUR raised 0, because it judges each command by its source role.
+A naive "any write to a PLC is bad" rule would raise 25 false alarms on the benign plant; HAMMOUR raises **0**, because it judges each command by its source role (the two-layer baseline).
 
-### Security score
-
-Three pillars, each 0-100, combined as **Threat 40% + Exposure 30% + Vulnerability 30%**.
-The Vulnerability pillar is grounded in each finding's **CVSS** severity and **CISA KEV**
-status, with unconfirmed (potential) findings counted at half weight. The score and its
-breakdown are shown in the dashboard and the compliance report.
 ---
-
-
 
 ## 📂 Project structure
 
@@ -137,6 +134,7 @@ hammour/
 ├── advisories.json         # seeded CVE + weakness database
 ├── generate_sample_pcap.py # makes a synthetic test capture
 ├── sample_factory.pcap     # sample capture to try immediately
+├── VALIDATION.md           # accuracy & false-positive results on real captures
 ├── requirements.txt
 └── docs/                   # logo + screenshots
 ```
@@ -162,6 +160,8 @@ hammour/
 
 <div align="center">
 
-Built by **Levi-CYS** - OT/ICS Security · Industrial Resilience
+Built by **[Your Name]** - OT/ICS Security · Industrial Resilience
+
+⭐ If this is useful, consider starring the repo.
 
 </div>

@@ -47,6 +47,14 @@ MODBUS_CMD = {
     0x0f: ("Modbus Write Multiple Coils", "write"), 0x10: ("Modbus Write Multiple Regs", "write"),
     0x08: ("Modbus Diagnostics", "mode"),
 }
+# Modbus Diagnostics (FC 0x08) sub-functions: only some change the controller's state.
+# Decoding the sub-function separates a benign loopback test from a real disruption.
+MODBUS_DIAG_SUB = {
+    0x0000: ("Modbus Diag: Return Query (loopback)", "read"),       # benign echo
+    0x0001: ("Modbus Diag: Restart Communications", "mode"),        # disruptive
+    0x0004: ("Modbus Diag: Force Listen-Only Mode", "mode"),        # stops responding to control
+    0x000a: ("Modbus Diag: Clear Counters", "write"),
+}
 DNP3_CMD = {
     0x01: ("DNP3 Read", "read"), 0x02: ("DNP3 Write", "write"),
     0x03: ("DNP3 Select", "write"), 0x04: ("DNP3 Operate", "write"),
@@ -105,7 +113,11 @@ def _s7_cmd(raw):
 
 def _modbus_cmd(raw):
     if len(raw) >= 8 and raw[2] == 0x00 and raw[3] == 0x00:   # MBAP proto id = 0
-        return MODBUS_CMD.get(raw[7])
+        fc = raw[7]
+        if fc == 0x08 and len(raw) >= 10:                     # Diagnostics: read the sub-function
+            sub = (raw[8] << 8) | raw[9]
+            return MODBUS_DIAG_SUB.get(sub, ("Modbus Diagnostics", "mode"))
+        return MODBUS_CMD.get(fc)
     return None
 
 
@@ -119,23 +131,66 @@ def _dnp3_cmd(raw):
     return DNP3_CMD.get(func)
 
 
+# CIP object classes used by config-change attacks (Set Attribute on these = a change)
+CIP_CONFIG_CLASS = {
+    0xf5: ("CIP IP/Network Config Change (TCP/IP Interface object)", "mode"),
+    0xf4: ("CIP Port Config Change (Port object)", "mode"),
+    0xf6: ("CIP Link Config Change (Ethernet Link object)", "mode"),
+    0x06: ("CIP Connection Manager change", "write"),
+}
+# severity ordering so a scan keeps the most dangerous service it finds
+_CAT_RANK = {"mode": 0, "program": 1, "write": 2, "access": 3, "read": 4}
+
+
+def _cip_class(raw, j):
+    """Read the CIP class id from an EPATH logical segment at offset j, if present."""
+    if j + 1 < len(raw) and raw[j] == 0x20:          # 8-bit class id
+        return raw[j + 1]
+    if j + 3 < len(raw) and raw[j] == 0x21:          # 16-bit class id (little-endian, after pad)
+        return raw[j + 2] | (raw[j + 3] << 8)
+    return None
+
+
 def _enip_cmd(raw):
-    # EtherNet/IP encapsulation: command (LE) at 0..2
+    """Find the most dangerous CIP request in an EtherNet/IP packet.
+
+    The CIP service does not sit at one fixed offset (connected vs unconnected framing,
+    Multiple Service Packet bundles, vendor paths all shift it), so instead of trusting a
+    single offset we scan the CIP region for a recognised request service validated by a
+    plausible EPATH that follows it, and keep the highest-severity one. Set Attribute on a
+    TCP/IP, Port or Link object is reported as the specific config-change it is."""
     if len(raw) < 26:
         return None
     cmd = raw[0] | (raw[1] << 8)
-    if cmd == 0x006f:          # SendRRData (unconnected): CIP service at offset 40
-        off = 40
-    elif cmd == 0x0070:        # SendUnitData (connected): CIP service at offset 46
-        off = 46
+    if cmd == 0x006f:                                # SendRRData (unconnected): service at 40
+        fixed = 40
+    elif cmd == 0x0070:                              # SendUnitData (connected): service at 46
+        fixed = 46
     else:
         return None
-    if len(raw) <= off:
+    results = []
+    # (a) the service at the standard framing offset — reliable for Reset/Start/Stop/read/write
+    if len(raw) > fixed and not (raw[fixed] & 0x80):
+        base = ENIP_CMD.get(raw[fixed] & 0x7f)
+        if base:
+            results.append(base)
+    # (b) a bounded scan for a config-change: Set Attribute on a TCP/IP, Port or Link object.
+    #     These sit at non-standard offsets, so we look for the service validated by an EPATH
+    #     class segment that names a config object — strict enough not to match ordinary traffic.
+    for off in range(24, len(raw) - 3):
+        if raw[off] not in (0x10, 0x4d, 0x53):       # Set Attr / Write Tag (a change)
+            continue
+        if raw[off + 1] == 0 or raw[off + 1] > 8:    # need a real request path size
+            continue
+        if raw[off + 2] not in (0x20, 0x21):         # path must start with a class segment
+            continue
+        cls = _cip_class(raw, off + 2)
+        if cls in CIP_CONFIG_CLASS:
+            results.append(CIP_CONFIG_CLASS[cls])
+            break
+    if not results:
         return None
-    svc = raw[off] & 0x7f       # strip reply bit
-    if raw[off] & 0x80:         # reply, not a request
-        return None
-    return ENIP_CMD.get(svc)
+    return min(results, key=lambda c: _CAT_RANK.get(c[1], 5))   # keep the most dangerous
 
 
 def _decode(dport, raw):

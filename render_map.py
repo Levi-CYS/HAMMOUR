@@ -554,26 +554,24 @@ function showView(v,el){
      Overall = Threat x 0.40 + Exposure x 0.30 + Vulnerability x 0.30            */
 function clamp100(x){return Math.max(0,Math.min(100,Math.round(x)));}
 function computePosture(){
-  // Exposure — each segmentation violation is a direct path into control
+  // Each pillar is a normalised rate: the penalty grows with the issue count but is scaled
+  // so a large network is not automatically floored to 0, and the score always ranks one
+  // capture against another. The N constants set how fast each pillar falls.
+  const Ne=6, Nt=3, Nv=9;
+  // Exposure — segmentation violations (a direct path into control)
   const viol=MODEL.meta.violations||0;
-  const exposure=clamp100(100*Math.pow(0.75,viol));
-  // Threat — Hunt alerts weighted by severity (high dominates)
-  const hH=HUNT.meta.high||0, hM=HUNT.meta.medium||0, hL=HUNT.meta.low||0;
-  // low alerts are informational (e.g. authorized SCADA writes) — barely move the score
-  const threat=clamp100(100*Math.pow(0.70,hH)*Math.pow(0.90,hM)*Math.pow(0.995,hL));
-  // Vulnerability — CVSS severity bands (NVD) + KEV + confidence, diminishing per band
-  let nc=0,nh=0,nm=0,nl=0,anyKev=false;
+  const exposure=clamp100(100*Ne/(viol+Ne));
+  // Threat — Hunt alerts, weighted by severity (high dominates; low is informational)
+  const wt=(HUNT.meta.high||0) + 0.3*(HUNT.meta.medium||0) + 0.02*(HUNT.meta.low||0);
+  const threat=clamp100(100*Nt/(wt+Nt));
+  // Vulnerability — CVSS severity + CISA KEV; unconfirmed (potential) findings at half weight
+  let load=0;
   (VULN.assets||[]).forEach(a=>(a.findings||[]).forEach(f=>{
-    const w=(f.confidence==='confirmed')?1:0.5;         // potential findings count half
-    if(f.kev)anyKev=true;
-    if(f.severity==='critical')nc+=w;
-    else if(f.severity==='high')nh+=w;
-    else if(f.severity==='medium')nm+=w;
-    else nl+=w;
+    const w=(f.confidence==='confirmed')?1:0.5;
+    const sev={critical:3,high:1.5,medium:0.5,low:0.1}[f.severity]||0.5;  // from CVSS band
+    load += sev*w*(f.kev?1.3:1);                        // KEV amplifies
   }));
-  let vf=Math.pow(0.55,nc)*Math.pow(0.72,nh)*Math.pow(0.88,nm)*Math.pow(0.97,nl);
-  if(anyKev)vf*=0.7;                                    // known-exploited (CISA KEV) amplifies
-  const vuln=clamp100(100*vf);
+  const vuln=clamp100(100*Nv/(load+Nv));
   // Overall — weighted blend
   const score=clamp100(threat*0.40+exposure*0.30+vuln*0.30);
   let band,col;

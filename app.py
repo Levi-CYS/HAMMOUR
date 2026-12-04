@@ -22,7 +22,7 @@ from hammour_hunt import build_hunt
 from hammour_vuln import build_vuln
 from render_map import build_html, _b64_logo
 
-MAX_MB = 80
+MAX_MB = 512   # upload cap; large captures load fully into memory, so raise with care
 ALLOWED = (".pcap", ".pcapng", ".cap")
 
 app = Flask(__name__)

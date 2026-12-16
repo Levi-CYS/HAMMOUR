@@ -122,6 +122,16 @@ A naive "any write to a PLC is bad" rule would raise 25 false alarms on the beni
 
 ---
 
+## 📄 One-click report
+
+A single button turns the analysis into a print-ready **OT Security Assessment** — posture score, high-severity threats, critical/high vulnerabilities, and the NCA OTCC controls touched — the kind of thing a plant's compliance team actually needs.
+
+<div align="center">
+<img src="docs/report_sample.png" width="78%">
+</div>
+
+---
+
 ## 📂 Project structure
 
 ```
